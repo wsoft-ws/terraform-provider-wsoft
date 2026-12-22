@@ -170,6 +170,7 @@ func (r *groupMemberResource) Create(ctx context.Context, req resource.CreateReq
 		return
 	}
 	resp.Diagnostics.Append(resp.State.Set(ctx, &plan)...)
+	resp.Diagnostics.Append(r.api.rememberTokenGroup(ctx, resp.Private)...)
 }
 
 func (r *groupMemberResource) Read(ctx context.Context, req resource.ReadRequest, resp *resource.ReadResponse) {
@@ -180,7 +181,10 @@ func (r *groupMemberResource) Read(ctx context.Context, req resource.ReadRequest
 	}
 	found, err := r.refresh(ctx, &state)
 	// A group deleted outside Terraform takes its members with it.
-	if !found && (err == nil || errors.Is(err, errNotFound)) {
+	if errors.Is(err, errNotFound) {
+		err = r.api.confirmGone(ctx, req.Private)
+	}
+	if !found && err == nil {
 		resp.State.RemoveResource(ctx)
 		return
 	}
@@ -228,14 +232,20 @@ func (r *groupMemberResource) Delete(ctx context.Context, req resource.DeleteReq
 	}
 	group, name := state.GroupID.ValueString(), state.WsoftAccountName.ValueString()
 	// An admin has to be demoted before leaving the group. A group that is
-	// gone (404) has no members left to remove.
+	// gone (404 with the same token group) has no members left to remove.
+	gone := func(err error) error {
+		if errors.Is(err, errNotFound) {
+			return r.api.confirmGone(ctx, req.Private)
+		}
+		return err
+	}
 	if state.Role.ValueString() == "admin" {
-		if err := r.api.memberChange(ctx, http.MethodDelete, group, "admins", name); err != nil && !errors.Is(err, errNotFound) {
+		if err := gone(r.api.memberChange(ctx, http.MethodDelete, group, "admins", name)); err != nil {
 			resp.Diagnostics.AddError("Cannot demote the admin before removing", err.Error())
 			return
 		}
 	}
-	if err := r.api.memberChange(ctx, http.MethodDelete, group, "members", name); err != nil && !errors.Is(err, errNotFound) {
+	if err := gone(r.api.memberChange(ctx, http.MethodDelete, group, "members", name)); err != nil {
 		resp.Diagnostics.AddError("Cannot remove group member", err.Error())
 	}
 }
@@ -255,4 +265,5 @@ func (r *groupMemberResource) ImportState(ctx context.Context, req resource.Impo
 	resp.Diagnostics.Append(resp.State.SetAttribute(ctx, path.Root("group_id"), g)...)
 	resp.Diagnostics.Append(resp.State.SetAttribute(ctx, path.Root("wsoft_account_name"), name)...)
 	resp.Diagnostics.Append(resp.State.SetAttribute(ctx, path.Root("user_id"), "")...)
+	resp.Diagnostics.Append(r.api.rememberTokenGroup(ctx, resp.Private)...)
 }

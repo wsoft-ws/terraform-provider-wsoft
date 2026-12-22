@@ -337,3 +337,49 @@ resource "wsoft_group_member" "m" {
 		},
 	})
 }
+
+// With a token for another group, a 404 cannot mean "gone": the plan stops and
+// the state stays, so the membership is not silently forgotten.
+func TestGroupMember_TokenForAnotherGroup(t *testing.T) {
+	f, srv := newFakeAccount(t)
+	cfg := providerBlock(srv.URL) + `
+resource "wsoft_group" "g" {
+  name      = "design"
+  parent_id = "` + teamID + `"
+}
+
+resource "wsoft_group_member" "m" {
+  group_id           = wsoft_group.g.id
+  wsoft_account_name = "dave"
+}
+`
+	switchTo := func(group string) func() {
+		return func() { f.mu.Lock(); f.group = group; f.mu.Unlock() }
+	}
+	resource.UnitTest(t, resource.TestCase{
+		ProtoV6ProviderFactories: testProviders,
+		Steps: []resource.TestStep{
+			{Config: cfg},
+			{
+				PreConfig:   switchTo(otherID),
+				Config:      cfg,
+				PlanOnly:    true,
+				ExpectError: regexp.MustCompile("managed with an access token for group"),
+			},
+			{
+				// Back on the right token, nothing changed and nothing was lost.
+				PreConfig: switchTo(teamID),
+				Config:    cfg,
+				PlanOnly:  true,
+				Check: func(*terraform.State) error {
+					for id, g := range f.groups {
+						if g.name == "design" && f.members[id]["dave"] != nil {
+							return nil
+						}
+					}
+					return fmt.Errorf("dave was lost")
+				},
+			},
+		},
+	})
+}

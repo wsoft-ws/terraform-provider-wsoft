@@ -13,6 +13,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/hashicorp/terraform-plugin-framework/diag"
 	"golang.org/x/oauth2"
 	"golang.org/x/oauth2/clientcredentials"
 )
@@ -260,11 +261,7 @@ func (c *apiClient) updateGroup(ctx context.Context, id, description string) (*g
 }
 
 func (c *apiClient) deleteGroup(ctx context.Context, id string) error {
-	err := c.do(ctx, http.MethodDelete, groupPath(id, ""), nil, nil)
-	if errors.Is(err, errNotFound) {
-		return nil
-	}
-	return err
+	return c.do(ctx, http.MethodDelete, groupPath(id, ""), nil, nil)
 }
 
 // groupByPath finds a group the token can see by its path ("wsoft/design").
@@ -282,4 +279,47 @@ func (c *apiClient) groupByPath(ctx context.Context, path string) (*group, error
 		}
 	}
 	return nil, fmt.Errorf("%w: no group at path %q that this token can see", errNotFound, path)
+}
+
+// The account service answers 404 both for a group that is gone and for one
+// the access token cannot reach. Groups never move, so with the same token
+// group a 404 means gone. Resources record that group in private state.
+const tokenGroupKey = "token_group"
+
+type privateGetter interface {
+	GetKey(ctx context.Context, key string) ([]byte, diag.Diagnostics)
+}
+
+type privateSetter interface {
+	SetKey(ctx context.Context, key string, value []byte) diag.Diagnostics
+}
+
+func (c *apiClient) rememberTokenGroup(ctx context.Context, p privateSetter) diag.Diagnostics {
+	g, err := c.tokenGroup(ctx)
+	if err != nil {
+		var d diag.Diagnostics
+		d.AddError("Cannot read the access token", err.Error())
+		return d
+	}
+	b, _ := json.Marshal(g)
+	return p.SetKey(ctx, tokenGroupKey, b)
+}
+
+// confirmGone returns nil when a 404 means the resource is gone, or an error
+// when the token now is for another group than the one that managed it.
+func (c *apiClient) confirmGone(ctx context.Context, p privateGetter) error {
+	b, d := p.GetKey(ctx, tokenGroupKey)
+	var stored string
+	if d.HasError() || len(b) == 0 || json.Unmarshal(b, &stored) != nil {
+		return nil
+	}
+	cur, err := c.tokenGroup(ctx)
+	if err != nil {
+		return err
+	}
+	if cur != stored {
+		return fmt.Errorf("this was managed with an access token for group %s, but the token now is for group %q, which may not reach it. "+
+			"Switch back to that token, or remove it from the state (terraform state rm) if it really is gone", stored, cur)
+	}
+	return nil
 }

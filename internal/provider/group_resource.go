@@ -135,6 +135,7 @@ func (r *groupResource) Create(ctx context.Context, req resource.CreateRequest, 
 	}
 	plan.apply(g)
 	resp.Diagnostics.Append(resp.State.Set(ctx, &plan)...)
+	resp.Diagnostics.Append(r.api.rememberTokenGroup(ctx, resp.Private)...)
 }
 
 func (r *groupResource) Read(ctx context.Context, req resource.ReadRequest, resp *resource.ReadResponse) {
@@ -145,8 +146,11 @@ func (r *groupResource) Read(ctx context.Context, req resource.ReadRequest, resp
 	}
 	g, err := r.api.getGroup(ctx, state.ID.ValueString())
 	if errors.Is(err, errNotFound) {
-		resp.State.RemoveResource(ctx)
-		return
+		err = r.api.confirmGone(ctx, req.Private)
+		if err == nil {
+			resp.State.RemoveResource(ctx)
+			return
+		}
 	}
 	if err != nil {
 		resp.Diagnostics.AddError("Cannot read group", err.Error())
@@ -178,7 +182,11 @@ func (r *groupResource) Delete(ctx context.Context, req resource.DeleteRequest, 
 	if resp.Diagnostics.HasError() {
 		return
 	}
-	if err := r.api.deleteGroup(ctx, state.ID.ValueString()); err != nil {
+	err := r.api.deleteGroup(ctx, state.ID.ValueString())
+	if errors.Is(err, errNotFound) {
+		err = r.api.confirmGone(ctx, req.Private)
+	}
+	if err != nil {
 		resp.Diagnostics.AddError("Cannot delete group", err.Error())
 	}
 }
@@ -195,6 +203,7 @@ func (r *groupResource) ImportState(ctx context.Context, req resource.ImportStat
 		id = g.ID
 	}
 	resp.Diagnostics.Append(resp.State.SetAttribute(ctx, path.Root("id"), id)...)
+	resp.Diagnostics.Append(r.api.rememberTokenGroup(ctx, resp.Private)...)
 }
 
 // --- data source ---
