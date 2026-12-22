@@ -72,11 +72,19 @@ func (r *oauth2ClientResource) Metadata(_ context.Context, req resource.Metadata
 func (r *oauth2ClientResource) Schema(_ context.Context, _ resource.SchemaRequest, resp *resource.SchemaResponse) {
 	keep := []planmodifier.String{stringplanmodifier.UseStateForUnknown()}
 	keepList := []planmodifier.List{listplanmodifier.UseStateForUnknown()}
+	// Unset and empty are the same to the API, so both are stored as empty:
+	// omitting a field and writing "" or [] never differ, even after import.
 	optStr := func(desc string) schema.StringAttribute {
-		return schema.StringAttribute{Optional: true, Description: desc}
+		return schema.StringAttribute{
+			Optional: true, Computed: true, Description: desc,
+			PlanModifiers: []planmodifier.String{emptyIfUnset{}},
+		}
 	}
 	optList := func(desc string) schema.ListAttribute {
-		return schema.ListAttribute{Optional: true, ElementType: types.StringType, Description: desc}
+		return schema.ListAttribute{
+			Optional: true, Computed: true, ElementType: types.StringType, Description: desc,
+			PlanModifiers: []planmodifier.List{emptyIfUnset{}},
+		}
 	}
 	resp.Schema = schema.Schema{
 		Description: "An OAuth2/OIDC client application. Changing any setting re-prompts users for consent.",
@@ -139,7 +147,7 @@ func (r *oauth2ClientResource) Configure(_ context.Context, req resource.Configu
 	r.api = c
 }
 
-// body builds the request from the plan. On update an unset optional field
+// body builds the request from the plan. On update an empty optional field
 // is sent as null so the API clears it; on create it is left out.
 func (m *oauth2ClientModel) body(ctx context.Context, update bool) (map[string]any, diag.Diagnostics) {
 	var diags diag.Diagnostics
@@ -162,17 +170,17 @@ func (m *oauth2ClientModel) body(ctx context.Context, update bool) (map[string]a
 	setList("grant_types", m.GrantTypes)
 	setList("response_types", m.ResponseTypes)
 	for _, k := range optionalStrings {
-		if v := *m.strField(k); v.IsNull() && update {
+		if v := *m.strField(k); v.ValueString() != "" {
+			b[k] = v.ValueString()
+		} else if update {
 			b[k] = nil
-		} else {
-			setStr(k, v)
 		}
 	}
 	for _, k := range optionalLists {
-		if v := *m.listField(k); v.IsNull() && update {
-			b[k] = nil
-		} else {
+		if v := *m.listField(k); len(v.Elements()) > 0 {
 			setList(k, v)
+		} else if update {
+			b[k] = nil
 		}
 	}
 	if !m.Visibility.IsNull() && !m.Visibility.IsUnknown() {
@@ -184,9 +192,7 @@ func (m *oauth2ClientModel) body(ctx context.Context, update bool) (map[string]a
 	return b, diags
 }
 
-// apply copies the API's view of the client into m. Optional fields the
-// API reports as empty stay null when they were null, so an unset field
-// does not show a diff.
+// apply copies the API's view of the client into m.
 func (m *oauth2ClientModel) apply(c map[string]any) {
 	meta, _ := c["metadata"].(map[string]any)
 	m.ID = types.StringValue(str(c["client_id"]))
@@ -202,16 +208,10 @@ func (m *oauth2ClientModel) apply(c map[string]any) {
 	m.GrantTypes = stringList(c["grant_types"])
 	m.ResponseTypes = stringList(c["response_types"])
 	for _, k := range optionalStrings {
-		f := m.strField(k)
-		if v := str(c[k]); v != "" || !f.IsNull() {
-			*f = types.StringValue(v)
-		}
+		*m.strField(k) = types.StringValue(str(c[k]))
 	}
 	for _, k := range optionalLists {
-		f := m.listField(k)
-		if l := stringList(c[k]); len(l.Elements()) > 0 || !f.IsNull() {
-			*f = l
-		}
+		*m.listField(k) = stringList(c[k])
 	}
 }
 
@@ -305,4 +305,26 @@ func (r *oauth2ClientResource) Delete(ctx context.Context, req resource.DeleteRe
 // to Terraform (it stays null).
 func (r *oauth2ClientResource) ImportState(ctx context.Context, req resource.ImportStateRequest, resp *resource.ImportStateResponse) {
 	resource.ImportStatePassthroughID(ctx, path.Root("id"), req, resp)
+}
+
+// emptyIfUnset plans "" or [] for an optional field left out of the config,
+// so it is stored the same way the API reports it.
+type emptyIfUnset struct{}
+
+func (emptyIfUnset) Description(context.Context) string {
+	return "An unset value is the same as an empty one."
+}
+
+func (m emptyIfUnset) MarkdownDescription(ctx context.Context) string { return m.Description(ctx) }
+
+func (emptyIfUnset) PlanModifyString(_ context.Context, req planmodifier.StringRequest, resp *planmodifier.StringResponse) {
+	if req.ConfigValue.IsNull() {
+		resp.PlanValue = types.StringValue("")
+	}
+}
+
+func (emptyIfUnset) PlanModifyList(_ context.Context, req planmodifier.ListRequest, resp *planmodifier.ListResponse) {
+	if req.ConfigValue.IsNull() {
+		resp.PlanValue = types.ListValueMust(types.StringType, nil)
+	}
 }
