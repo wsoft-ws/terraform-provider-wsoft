@@ -48,15 +48,15 @@ data "wsoft_group" "wsoft" {
   path = "g/wsoft"
 }
 
-resource "wsoft_group" "yaken" {
-  name        = "yaken"
-  description = "Yaken"
+resource "wsoft_group" "design" {
+  name        = "design"
+  description = "Design"
   parent_id   = data.wsoft_group.wsoft.id
 }
 
-resource "wsoft_group_member" "yaken_rokuosan" {
-  group_id           = wsoft_group.yaken.id
-  wsoft_account_name = "rokuosan"
+resource "wsoft_group_member" "design_alice" {
+  group_id           = wsoft_group.design.id
+  wsoft_account_name = "alice"
   role               = "member"
 }
 ```

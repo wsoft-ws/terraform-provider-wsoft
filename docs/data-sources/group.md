@@ -21,7 +21,7 @@ data "wsoft_group" "wsoft" {
 ### Optional
 
 - `id` (String) The group ID. Set this or `path`.
-- `path` (String) The full path, e.g. `wsoft/yaken` (a leading `g/` is allowed). Set this or `id`.
+- `path` (String) The full path, e.g. `wsoft/design` (a leading `g/` is allowed). Set this or `id`.
 
 ### Read-Only
 

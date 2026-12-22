@@ -17,9 +17,9 @@ data "wsoft_group" "wsoft" {
   path = "g/wsoft"
 }
 
-resource "wsoft_group" "yaken" {
-  name        = "yaken"
-  description = "Yaken"
+resource "wsoft_group" "design" {
+  name        = "design"
+  description = "Design"
   parent_id   = data.wsoft_group.wsoft.id
 }
 ```
@@ -38,12 +38,12 @@ resource "wsoft_group" "yaken" {
 ### Read-Only
 
 - `id` (String) The group ID.
-- `path` (String) The full path, e.g. `wsoft/yaken`.
+- `path` (String) The full path, e.g. `wsoft/design`.
 
 ## Import
 
 By ID or by path:
 
 ```shell
-terraform import wsoft_group.yaken g/wsoft/yaken
+terraform import wsoft_group.design g/wsoft/design
 ```

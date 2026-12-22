@@ -10,21 +10,21 @@ import (
 	"github.com/hashicorp/terraform-plugin-testing/terraform"
 )
 
-func yakenConfig(endpoint, description string) string {
+func designConfig(endpoint, description string) string {
 	return providerBlock(endpoint) + fmt.Sprintf(`
 data "wsoft_group" "wsoft" {
   path = "g/wsoft"
 }
 
-resource "wsoft_group" "yaken" {
-  name        = "yaken"
+resource "wsoft_group" "design" {
+  name        = "design"
   description = %q
   parent_id   = data.wsoft_group.wsoft.id
 }
 
-resource "wsoft_group_member" "yaken_rokuosan" {
-  group_id           = wsoft_group.yaken.id
-  wsoft_account_name = "rokuosan"
+resource "wsoft_group_member" "design_dave" {
+  group_id           = wsoft_group.design.id
+  wsoft_account_name = "dave"
   role               = "member"
 }
 `, description)
@@ -33,30 +33,30 @@ resource "wsoft_group_member" "yaken_rokuosan" {
 // The README example: a group under the token's group, with a member.
 func TestGroup_SubgroupWithMember(t *testing.T) {
 	f, srv := newFakeAccount(t)
-	res := "wsoft_group.yaken"
+	res := "wsoft_group.design"
 	resource.UnitTest(t, resource.TestCase{
 		ProtoV6ProviderFactories: testProviders,
 		CheckDestroy: func(*terraform.State) error {
 			for id, g := range f.groups {
-				if g.name == "yaken" {
-					return fmt.Errorf("yaken (%s) is left", id)
+				if g.name == "design" {
+					return fmt.Errorf("design (%s) is left", id)
 				}
 			}
 			return nil
 		},
 		Steps: []resource.TestStep{
 			{
-				Config: yakenConfig(srv.URL, "Yaken"),
+				Config: designConfig(srv.URL, "Design"),
 				Check: resource.ComposeTestCheckFunc(
 					resource.TestCheckResourceAttr("data.wsoft_group.wsoft", "id", teamID),
 					resource.TestCheckNoResourceAttr("data.wsoft_group.wsoft", "parent_id"),
-					resource.TestCheckResourceAttr(res, "path", "wsoft/yaken"),
+					resource.TestCheckResourceAttr(res, "path", "wsoft/design"),
 					resource.TestCheckResourceAttr(res, "parent_id", teamID),
-					resource.TestCheckResourceAttrPair("wsoft_group_member.yaken_rokuosan", "group_id", res, "id"),
+					resource.TestCheckResourceAttrPair("wsoft_group_member.design_dave", "group_id", res, "id"),
 					func(s *terraform.State) error {
 						id := s.RootModule().Resources[res].Primary.ID
-						if f.members[id]["rokuosan"] == nil {
-							return fmt.Errorf("rokuosan is not in yaken on the server")
+						if f.members[id]["dave"] == nil {
+							return fmt.Errorf("dave is not in design on the server")
 						}
 						return nil
 					},
@@ -64,13 +64,13 @@ func TestGroup_SubgroupWithMember(t *testing.T) {
 			},
 			{
 				// The description changes in place.
-				Config: yakenConfig(srv.URL, "Yaken club"),
+				Config: designConfig(srv.URL, "Design club"),
 				ConfigPlanChecks: resource.ConfigPlanChecks{
 					PreApply: []plancheck.PlanCheck{plancheck.ExpectResourceAction(res, plancheck.ResourceActionUpdate)},
 				},
-				Check: resource.TestCheckResourceAttr(res, "description", "Yaken club"),
+				Check: resource.TestCheckResourceAttr(res, "description", "Design club"),
 			},
-			{ResourceName: res, ImportState: true, ImportStateId: "g/wsoft/yaken", ImportStateVerify: true},
+			{ResourceName: res, ImportState: true, ImportStateId: "g/wsoft/design", ImportStateVerify: true},
 		},
 	})
 }
@@ -105,12 +105,39 @@ func TestGroup_Errors(t *testing.T) {
 		Steps: []resource.TestStep{
 			{
 				Config:      providerBlock(srv.URL) + `resource "wsoft_group" "new" { name = "new" }`,
-				ExpectError: regexp.MustCompile(`(?s)そのグループの下にしか.*terraform import`),
+				ExpectError: regexp.MustCompile(`Cannot create a top-level group`),
 			},
 			{
 				Config:      providerBlock(srv.URL) + "resource \"wsoft_group\" \"x\" {\n  name      = \"x\"\n  parent_id = \"" + otherID + "\"\n}\n",
 				ExpectError: regexp.MustCompile("グループが見つかりません"),
 			},
+		},
+	})
+}
+
+// Dropping parent_id from a managed subgroup must stop at plan time instead of
+// deleting the group and then failing to create a top-level one.
+func TestGroup_RemovingParentStopsAtPlan(t *testing.T) {
+	f, srv := newFakeAccount(t)
+	sub := providerBlock(srv.URL) + "resource \"wsoft_group\" \"g\" {\n  name = \"design\"\n  parent_id = \"" + teamID + "\"\n}\n"
+	top := providerBlock(srv.URL) + "resource \"wsoft_group\" \"g\" {\n  name = \"design\"\n}\n"
+	resource.UnitTest(t, resource.TestCase{
+		ProtoV6ProviderFactories: testProviders,
+		Steps: []resource.TestStep{
+			{Config: sub},
+			{
+				Config:      top,
+				ExpectError: regexp.MustCompile(`Cannot create a top-level group`),
+				Check: func(*terraform.State) error {
+					for _, g := range f.groups {
+						if g.name == "design" {
+							return nil
+						}
+					}
+					return fmt.Errorf("design was deleted")
+				},
+			},
+			{Config: sub, PlanOnly: true},
 		},
 	})
 }

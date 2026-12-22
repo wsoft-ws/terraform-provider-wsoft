@@ -267,7 +267,7 @@ func (c *apiClient) deleteGroup(ctx context.Context, id string) error {
 	return err
 }
 
-// groupByPath finds a group the token can see by its path ("wsoft/yaken").
+// groupByPath finds a group the token can see by its path ("wsoft/design").
 func (c *apiClient) groupByPath(ctx context.Context, path string) (*group, error) {
 	var out struct {
 		Groups []group `json:"groups"`

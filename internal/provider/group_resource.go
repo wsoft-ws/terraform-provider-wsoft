@@ -19,6 +19,7 @@ import (
 
 var (
 	_ resource.ResourceWithConfigure     = (*groupResource)(nil)
+	_ resource.ResourceWithModifyPlan    = (*groupResource)(nil)
 	_ resource.ResourceWithImportState   = (*groupResource)(nil)
 	_ datasource.DataSourceWithConfigure = (*groupDataSource)(nil)
 )
@@ -84,7 +85,7 @@ func (r *groupResource) Schema(_ context.Context, _ resource.SchemaRequest, resp
 				Optional: true, PlanModifiers: replace,
 				Description: "The parent group. Leave it out for a top-level group. Changing it replaces the group.",
 			},
-			"path": schema.StringAttribute{Computed: true, PlanModifiers: keep, Description: `The full path, e.g. "wsoft/yaken".`},
+			"path": schema.StringAttribute{Computed: true, PlanModifiers: keep, Description: `The full path, e.g. "wsoft/design".`},
 		},
 	}
 }
@@ -97,6 +98,30 @@ func (r *groupResource) Configure(_ context.Context, req resource.ConfigureReque
 	r.api = c
 }
 
+// ModifyPlan stops, at plan time, a plan that would create a top-level group:
+// an access token cannot, and a replacement would delete the old group first.
+// Managing an imported top-level group in place stays allowed.
+func (r *groupResource) ModifyPlan(ctx context.Context, req resource.ModifyPlanRequest, resp *resource.ModifyPlanResponse) {
+	if req.Plan.Raw.IsNull() {
+		return // destroy
+	}
+	var plan groupModel
+	resp.Diagnostics.Append(req.Plan.Get(ctx, &plan)...)
+	if resp.Diagnostics.HasError() || !plan.ParentID.IsNull() || plan.Name.IsUnknown() {
+		return
+	}
+	if !req.State.Raw.IsNull() {
+		var state groupModel
+		resp.Diagnostics.Append(req.State.Get(ctx, &state)...)
+		if state.ParentID.IsNull() && state.Name.Equal(plan.Name) {
+			return // the same top-level group, kept in place
+		}
+	}
+	resp.Diagnostics.AddAttributeError(path.Root("parent_id"), "Cannot create a top-level group",
+		"An access token cannot create a top-level group, and replacing this group with one would delete it first. "+
+			"Set parent_id, or, to manage the token's own group, import it: terraform import <address> <path or id>")
+}
+
 func (r *groupResource) Create(ctx context.Context, req resource.CreateRequest, resp *resource.CreateResponse) {
 	var plan groupModel
 	resp.Diagnostics.Append(req.Plan.Get(ctx, &plan)...)
@@ -105,11 +130,7 @@ func (r *groupResource) Create(ctx context.Context, req resource.CreateRequest, 
 	}
 	g, err := r.api.createGroup(ctx, plan.Name.ValueString(), plan.Description.ValueString(), plan.ParentID.ValueString())
 	if err != nil {
-		detail := err.Error()
-		if plan.ParentID.IsNull() {
-			detail += "\n\nAn access token cannot create a top-level group. To manage the token's own group, import it: terraform import <address> <path or id>"
-		}
-		resp.Diagnostics.AddError("Cannot create group", detail)
+		resp.Diagnostics.AddError("Cannot create group", err.Error())
 		return
 	}
 	plan.apply(g)
@@ -162,7 +183,7 @@ func (r *groupResource) Delete(ctx context.Context, req resource.DeleteRequest, 
 	}
 }
 
-// ImportState takes a group ID or a path such as "wsoft/yaken" (or "g/wsoft/yaken").
+// ImportState takes a group ID or a path such as "wsoft/design" (or "g/wsoft/design").
 func (r *groupResource) ImportState(ctx context.Context, req resource.ImportStateRequest, resp *resource.ImportStateResponse) {
 	id := req.ID
 	if !groupIDPattern.MatchString(id) {
@@ -191,7 +212,7 @@ func (d *groupDataSource) Schema(_ context.Context, _ datasource.SchemaRequest, 
 		Description: "Looks up a group the access token can see, by ID or path.",
 		Attributes: map[string]dsschema.Attribute{
 			"id":          dsschema.StringAttribute{Optional: true, Computed: true, Description: "The group ID. Set this or path."},
-			"path":        dsschema.StringAttribute{Optional: true, Computed: true, Description: `The full path, e.g. "wsoft/yaken". Set this or id.`},
+			"path":        dsschema.StringAttribute{Optional: true, Computed: true, Description: `The full path, e.g. "wsoft/design". Set this or id.`},
 			"name":        dsschema.StringAttribute{Computed: true, Description: "The name under its parent."},
 			"description": dsschema.StringAttribute{Computed: true, Description: "The description."},
 			"parent_id":   dsschema.StringAttribute{Computed: true, Description: "The parent group, null for a top-level group."},

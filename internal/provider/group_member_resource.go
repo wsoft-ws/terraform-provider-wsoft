@@ -2,6 +2,7 @@ package provider
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net/http"
 	"strings"
@@ -12,6 +13,7 @@ import (
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/planmodifier"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/stringdefault"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/stringplanmodifier"
+	"github.com/hashicorp/terraform-plugin-framework/schema/validator"
 	"github.com/hashicorp/terraform-plugin-framework/types"
 )
 
@@ -56,6 +58,7 @@ func (r *groupMemberResource) Schema(_ context.Context, _ resource.SchemaRequest
 			},
 			"role": schema.StringAttribute{
 				Optional: true, Computed: true, Default: stringdefault.StaticString("member"),
+				Validators:  []validator.String{roleValidator{}},
 				Description: `"member" (default) or "admin". The token's own issuer cannot be demoted, and the last admin cannot be removed.`,
 			},
 			"user_id": schema.StringAttribute{
@@ -88,6 +91,23 @@ func (r *groupMemberResource) group(ctx context.Context, v types.String) (string
 		err = fmt.Errorf("the access token is not for a group; issue one for the group to manage its members")
 	}
 	return g, err
+}
+
+// roleValidator rejects an unknown role at plan time, before a replacement
+// could remove the old membership.
+type roleValidator struct{}
+
+func (roleValidator) Description(context.Context) string { return `"member" or "admin"` }
+
+func (v roleValidator) MarkdownDescription(ctx context.Context) string { return v.Description(ctx) }
+
+func (roleValidator) ValidateString(_ context.Context, req validator.StringRequest, resp *validator.StringResponse) {
+	if req.ConfigValue.IsNull() || req.ConfigValue.IsUnknown() {
+		return
+	}
+	if err := validRole(req.ConfigValue.ValueString()); err != nil {
+		resp.Diagnostics.AddAttributeError(req.Path, "Invalid role", err.Error())
+	}
 }
 
 func validRole(role string) error {
@@ -126,10 +146,6 @@ func (r *groupMemberResource) Create(ctx context.Context, req resource.CreateReq
 	if resp.Diagnostics.HasError() {
 		return
 	}
-	if err := validRole(plan.Role.ValueString()); err != nil {
-		resp.Diagnostics.AddAttributeError(path.Root("role"), "Invalid role", err.Error())
-		return
-	}
 	group, err := r.group(ctx, plan.GroupID)
 	if err != nil {
 		resp.Diagnostics.AddError("Cannot find the group", err.Error())
@@ -163,12 +179,13 @@ func (r *groupMemberResource) Read(ctx context.Context, req resource.ReadRequest
 		return
 	}
 	found, err := r.refresh(ctx, &state)
-	if err != nil {
-		resp.Diagnostics.AddError("Cannot read group member", err.Error())
+	// A group deleted outside Terraform takes its members with it.
+	if !found && (err == nil || errors.Is(err, errNotFound)) {
+		resp.State.RemoveResource(ctx)
 		return
 	}
-	if !found {
-		resp.State.RemoveResource(ctx)
+	if err != nil {
+		resp.Diagnostics.AddError("Cannot read group member", err.Error())
 		return
 	}
 	resp.Diagnostics.Append(resp.State.Set(ctx, &state)...)
@@ -180,10 +197,6 @@ func (r *groupMemberResource) Update(ctx context.Context, req resource.UpdateReq
 	resp.Diagnostics.Append(req.Plan.Get(ctx, &plan)...)
 	resp.Diagnostics.Append(req.State.Get(ctx, &state)...)
 	if resp.Diagnostics.HasError() {
-		return
-	}
-	if err := validRole(plan.Role.ValueString()); err != nil {
-		resp.Diagnostics.AddAttributeError(path.Root("role"), "Invalid role", err.Error())
 		return
 	}
 	if plan.Role.ValueString() != state.Role.ValueString() {
@@ -214,14 +227,15 @@ func (r *groupMemberResource) Delete(ctx context.Context, req resource.DeleteReq
 		return
 	}
 	group, name := state.GroupID.ValueString(), state.WsoftAccountName.ValueString()
-	// An admin has to be demoted before leaving the group.
+	// An admin has to be demoted before leaving the group. A group that is
+	// gone (404) has no members left to remove.
 	if state.Role.ValueString() == "admin" {
-		if err := r.api.memberChange(ctx, http.MethodDelete, group, "admins", name); err != nil {
+		if err := r.api.memberChange(ctx, http.MethodDelete, group, "admins", name); err != nil && !errors.Is(err, errNotFound) {
 			resp.Diagnostics.AddError("Cannot demote the admin before removing", err.Error())
 			return
 		}
 	}
-	if err := r.api.memberChange(ctx, http.MethodDelete, group, "members", name); err != nil {
+	if err := r.api.memberChange(ctx, http.MethodDelete, group, "members", name); err != nil && !errors.Is(err, errNotFound) {
 		resp.Diagnostics.AddError("Cannot remove group member", err.Error())
 	}
 }

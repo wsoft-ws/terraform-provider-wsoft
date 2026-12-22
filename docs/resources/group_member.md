@@ -13,9 +13,9 @@ A user's membership in a group the access token reaches. Needs the `wsoft:group:
 ## Example Usage
 
 ```terraform
-resource "wsoft_group_member" "yaken_rokuosan" {
-  group_id           = wsoft_group.yaken.id
-  wsoft_account_name = "rokuosan"
+resource "wsoft_group_member" "design_alice" {
+  group_id           = wsoft_group.design.id
+  wsoft_account_name = "alice"
   role               = "member"
 }
 ```
@@ -39,7 +39,7 @@ resource "wsoft_group_member" "yaken_rokuosan" {
 ## Import
 
 ```shell
-terraform import wsoft_group_member.yaken_rokuosan <group_id>/rokuosan
+terraform import wsoft_group_member.design_alice <group_id>/alice
 # or, for the token's own group
-terraform import wsoft_group_member.someone rokuosan
+terraform import wsoft_group_member.someone alice
 ```

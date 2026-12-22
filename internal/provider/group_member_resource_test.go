@@ -23,7 +23,7 @@ type fakeGroup struct{ name, description, parent string }
 type fakeMember struct{ id, name, role string }
 
 // fakeUsers are the registered accounts; alice issued the test token.
-var fakeUsers = map[string]string{"alice": "u-alice", "bob": "u-bob", "carol": "u-carol", "rokuosan": "u-rokuosan"}
+var fakeUsers = map[string]string{"alice": "u-alice", "bob": "u-bob", "carol": "u-carol", "dave": "u-dave"}
 
 func (f *fakeAccount) path(id string) string {
 	g := f.groups[id]
@@ -270,6 +270,70 @@ func TestGroupMember_Errors(t *testing.T) {
 		ProtoV6ProviderFactories: testProviders,
 		Steps: []resource.TestStep{
 			{Config: memberConfig(srv.URL, "carol", ""), ExpectError: regexp.MustCompile("not for a group")},
+		},
+	})
+}
+
+// A typo in role is caught at plan time, before the old member is removed.
+func TestGroupMember_InvalidRoleStopsAtPlan(t *testing.T) {
+	f, srv := newFakeAccount(t)
+	resource.UnitTest(t, resource.TestCase{
+		ProtoV6ProviderFactories: testProviders,
+		Steps: []resource.TestStep{
+			{Config: memberConfig(srv.URL, "bob", "")},
+			{
+				Config:      memberConfig(srv.URL, "carol", "memeber"),
+				PlanOnly:    true,
+				ExpectError: regexp.MustCompile(`role must be "member" or "admin"`),
+			},
+			{
+				Config:   memberConfig(srv.URL, "bob", ""),
+				PlanOnly: true,
+				Check: func(*terraform.State) error {
+					if f.members[teamID]["bob"] == nil {
+						return fmt.Errorf("bob was removed")
+					}
+					return nil
+				},
+			},
+		},
+	})
+}
+
+// When the group is deleted outside Terraform, its memberships leave the state
+// instead of failing every plan.
+func TestGroupMember_GroupDeletedOutside(t *testing.T) {
+	f, srv := newFakeAccount(t)
+	cfg := providerBlock(srv.URL) + `
+resource "wsoft_group" "g" {
+  name      = "design"
+  parent_id = "` + teamID + `"
+}
+
+resource "wsoft_group_member" "m" {
+  group_id           = wsoft_group.g.id
+  wsoft_account_name = "dave"
+}
+`
+	resource.UnitTest(t, resource.TestCase{
+		ProtoV6ProviderFactories: testProviders,
+		Steps: []resource.TestStep{
+			{Config: cfg},
+			{
+				PreConfig: func() {
+					f.mu.Lock()
+					defer f.mu.Unlock()
+					for id, g := range f.groups {
+						if g.name == "design" {
+							delete(f.groups, id)
+							delete(f.members, id)
+						}
+					}
+				},
+				Config:             cfg,
+				PlanOnly:           true,
+				ExpectNonEmptyPlan: true,
+			},
 		},
 	})
 }
