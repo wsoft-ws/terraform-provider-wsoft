@@ -47,6 +47,9 @@ WSOFT アカウントのベース URL。環境変数 `WSOFT_ENDPOINT` でも設�
 
 すべての属性は [docs/](./docs/) を見てください。
 
+## Security
+脆弱性を見つけた場合は、公開の issue ではなく [security@wsoft.ws](mailto:security@wsoft.ws) に報告してください。
+
 ## License
 このソフトウェアは、[The MIT License](./LICENSE)のもとで公開します。
 

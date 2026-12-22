@@ -47,6 +47,9 @@ Note that changing any setting of an application re-prompts its users for consen
 
 See [docs/](./docs/) for every attribute.
 
+## Security
+If you find a vulnerability, please do not open a public issue. Report it to [security@wsoft.ws](mailto:security@wsoft.ws) instead.
+
 ## License
 This software is released under the [The MIT License](./LICENSE).
 
