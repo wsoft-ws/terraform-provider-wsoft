@@ -45,4 +45,11 @@ go test ./...   # terraform コマンドが PATH にあること
 
 ## リリース
 
-`v*` タグを push すると、GitHub Actions が goreleaser でビルドして署名し、リリースを作ります。リポジトリのシークレットに `GPG_PRIVATE_KEY` と `PASSPHRASE` が必要です。Terraform Registry には、その GPG の公開鍵を登録してください。
+[tagpr](https://github.com/Songmu/tagpr) を使っています。`main` に push するたびに、次のバージョンのリリース PR が作られます（または更新されます）。その PR をマージするとタグが打たれ、同じワークフローの中で goreleaser がビルド・署名してリリースを作ります。
+
+- バージョンは、既定ではパッチが上がります。マイナーやメジャーを上げたいときは、リリース PR に `tagpr:minor` / `tagpr:major` のラベルを付けます。
+- 署名のため、リポジトリのシークレットに `GPG_PRIVATE_KEY` と `PASSPHRASE` が必要です。Terraform Registry には、その GPG の公開鍵を登録してください。
+
+## ライセンス
+
+MIT

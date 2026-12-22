@@ -1,0 +1,8 @@
+# tagpr keeps a release PR open on main. Merging it tags the release, and
+# the tagpr workflow then builds and signs it with goreleaser.
+[tagpr]
+	vPrefix = true
+	releaseBranch = main
+	versionFile = -
+	# goreleaser creates the GitHub release (with the signed checksums the Registry needs).
+	release = false
