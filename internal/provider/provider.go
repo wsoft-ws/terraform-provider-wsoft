@@ -73,10 +73,12 @@ func (p *wsoftProvider) Configure(ctx context.Context, req provider.ConfigureReq
 }
 
 func (p *wsoftProvider) Resources(context.Context) []func() resource.Resource {
-	return []func() resource.Resource{newOAuth2ClientResource}
+	return []func() resource.Resource{newOAuth2ClientResource, newGroupResource, newGroupMemberResource}
 }
 
-func (p *wsoftProvider) DataSources(context.Context) []func() datasource.DataSource { return nil }
+func (p *wsoftProvider) DataSources(context.Context) []func() datasource.DataSource {
+	return []func() datasource.DataSource{newGroupDataSource}
+}
 
 func firstNonEmpty(vs ...string) string {
 	for _, v := range vs {

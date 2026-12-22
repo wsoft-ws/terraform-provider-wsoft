@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"regexp"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -18,18 +19,26 @@ import (
 )
 
 // fakeAccount mimics the parts of the WSOFT account API the provider uses:
-// Hydra's client_credentials token endpoint and /api/oauth2/clients.
+// Hydra's client_credentials token endpoint, /api/oauth2/clients, /api/token
+// and the group member endpoints (see group_member_resource_test.go).
 type fakeAccount struct {
-	mu       sync.Mutex
-	readOnly bool // the PAT holds only the read scope
-	clients  map[string]map[string]any
-	next     int
+	mu      sync.Mutex
+	scopes  []string // the scopes the PAT holds
+	clients map[string]map[string]any
+	next    int
+	group   string                            // the token's group ("" = personal token)
+	groups  map[string]*fakeGroup             // by ID
+	members map[string]map[string]*fakeMember // by group ID, then lower-case wsoft_account_name
 }
 
 const testPAT = "wsoft_pat_pat-client_s3cr_et"
 
 func newFakeAccount(t *testing.T) (*fakeAccount, *httptest.Server) {
-	f := &fakeAccount{clients: map[string]map[string]any{}}
+	f := &fakeAccount{
+		scopes: knownScopes, clients: map[string]map[string]any{}, group: teamID,
+		groups:  map[string]*fakeGroup{teamID: {name: "wsoft", description: "WSOFT"}, otherID: {name: "other"}},
+		members: map[string]map[string]*fakeMember{teamID: {"alice": {"u-alice", "alice", "admin"}}},
+	}
 	srv := httptest.NewServer(f)
 	t.Cleanup(srv.Close)
 	return f, srv
@@ -51,9 +60,11 @@ func (f *fakeAccount) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		scope := r.PostForm.Get("scope")
-		if f.readOnly && strings.Contains(scope, scopeWrite) {
-			write(400, map[string]string{"error": "invalid_scope"})
-			return
+		for _, sc := range strings.Fields(scope) {
+			if !slices.Contains(f.scopes, sc) {
+				write(400, map[string]string{"error": "invalid_scope"})
+				return
+			}
 		}
 		write(200, map[string]any{"access_token": "at:" + scope, "token_type": "bearer", "expires_in": 3600})
 		return
@@ -61,6 +72,10 @@ func (f *fakeAccount) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	auth := r.Header.Get("Authorization")
 	if !strings.HasPrefix(auth, "Bearer at:") {
 		write(401, map[string]string{"message": "unauthorized"})
+		return
+	}
+	if r.URL.Path == "/api/token" || r.URL.Path == "/api/groups" || strings.HasPrefix(r.URL.Path, "/api/groups/") {
+		f.serveGroup(r, strings.Fields(strings.TrimPrefix(auth, "Bearer at:")), write)
 		return
 	}
 	if r.Method != http.MethodGet && !strings.Contains(auth, scopeWrite) {
@@ -221,7 +236,7 @@ func TestOAuth2Client_DeletedOutsideTerraform(t *testing.T) {
 
 func TestReadOnlyTokenCanReadButNotWrite(t *testing.T) {
 	f, srv := newFakeAccount(t)
-	f.readOnly = true
+	f.scopes = []string{scopeRead}
 	resource.UnitTest(t, resource.TestCase{
 		ProtoV6ProviderFactories: testProviders,
 		Steps: []resource.TestStep{{

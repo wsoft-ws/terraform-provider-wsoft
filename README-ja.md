@@ -4,7 +4,7 @@ OAuth2/OIDC クライアントアプリなど、WSOFT アカウントのリソ�
 [English](./README.md) | **Japanese**
 
 ## What's this?
-これは、WSOFT アカウントのリソースをコードで管理するための Terraform provider です。今は OAuth2/OIDC クライアントアプリ（`wsoft_oauth2_client`）を扱えます。設定画面の代わりに、Terraform でアプリの作成・更新・削除・import ができます。
+これは、WSOFT アカウントのリソースをコードで管理するための Terraform provider です。OAuth2/OIDC クライアントアプリ（`wsoft_oauth2_client`）、グループ（`wsoft_group`）、グループのメンバー（`wsoft_group_member`）を扱えます。設定画面の代わりに、Terraform でアプリの作成・更新・削除・import ができます。
 
 provider は、WSOFT アカウントで発行したアクセストークンを使って動きます。どの所有者（自分か、管理者になっているグループ）を管理するかはトークンで決まり、その所有者のアプリだけを操作できます。
 
@@ -41,7 +41,29 @@ WSOFT アカウントのベース URL。環境変数 `WSOFT_ENDPOINT` でも設�
 **token**
 アクセストークン（`wsoft_pat_...`）。環境変数 `WSOFT_PAT` でも設定できます。アプリの作成・更新・削除には `wsoft:account:clients:write` スコープが必要です。`terraform plan` だけなら `wsoft:account:clients:read` で足ります。
 
-複数のグループのアプリを管理するときは、グループごとにトークンを発行し、`alias` を付けて provider をトークンの数だけ宣言してください。
+グループを対象にしたトークンなら、その下のグループとメンバーも管理できます。
+
+```terraform
+data "wsoft_group" "wsoft" {
+  path = "g/wsoft"
+}
+
+resource "wsoft_group" "design" {
+  name        = "design"
+  description = "Design"
+  parent_id   = data.wsoft_group.wsoft.id
+}
+
+resource "wsoft_group_member" "design_alice" {
+  group_id           = wsoft_group.design.id
+  wsoft_account_name = "alice"
+  role               = "member"
+}
+```
+
+これには `wsoft:group:write` と `wsoft:group:members:write` のスコープが必要です（管理者にするには `wsoft:group:members:admin`）。トークンが扱えるのは、対象のグループとその下のグループです。新しいトップレベルのグループは設定画面から作ります。
+
+複数のトップレベルのグループを管理するときは、グループごとにトークンを発行し、`alias` を付けて provider をトークンの数だけ宣言してください。
 
 アプリの設定を変えると、そのアプリを使っているユーザーには同意画面がもう一度表示されます（`visibility` だけを変えた場合を除く）。また、`client_secret` が state に保存されるのは、この provider で作成したアプリだけです。import したアプリのシークレットは Terraform からは分かりません。
 
