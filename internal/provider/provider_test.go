@@ -13,6 +13,7 @@ import (
 	"github.com/hashicorp/terraform-plugin-framework/providerserver"
 	"github.com/hashicorp/terraform-plugin-go/tfprotov6"
 	"github.com/hashicorp/terraform-plugin-testing/helper/resource"
+	"github.com/hashicorp/terraform-plugin-testing/plancheck"
 	"github.com/hashicorp/terraform-plugin-testing/terraform"
 )
 
@@ -166,8 +167,8 @@ resource "wsoft_oauth2_client" "app" {
 					resource.TestCheckResourceAttr(res, "client_secret", "generated-secret"),
 					resource.TestCheckResourceAttr(res, "scope", "openid offline_access email profile"),
 					resource.TestCheckResourceAttr(res, "redirect_uris.0", "https://example.com/callback"),
-					resource.TestCheckNoResourceAttr(res, "client_uri"),
-					resource.TestCheckNoResourceAttr(res, "contacts"),
+					resource.TestCheckResourceAttr(res, "client_uri", ""),
+					resource.TestCheckResourceAttr(res, "contacts.#", "0"),
 				),
 			},
 			{
@@ -182,7 +183,7 @@ resource "wsoft_oauth2_client" "app" {
 					resource.TestCheckResourceAttr(res, "id", "client-1"),
 					resource.TestCheckResourceAttr(res, "client_name", "Renamed"),
 					resource.TestCheckResourceAttr(res, "client_secret", "generated-secret"),
-					resource.TestCheckNoResourceAttr(res, "redirect_uris"),
+					resource.TestCheckResourceAttr(res, "redirect_uris.#", "0"),
 					func(*terraform.State) error {
 						if n := len(f.clients["client-1"]["redirect_uris"].([]any)); n != 0 {
 							return fmt.Errorf("server still has %d redirect_uris", n)
@@ -239,5 +240,44 @@ func TestSplitPAT(t *testing.T) {
 		if _, _, err := splitPAT(bad); err == nil {
 			t.Errorf("splitPAT(%q) accepted", bad)
 		}
+	}
+}
+
+// Importing an existing client must plan no change, whether the config leaves
+// optional fields out or writes them as empty values.
+func TestOAuth2Client_ImportPlansNoChange(t *testing.T) {
+	for name, fields := range map[string]string{
+		"omitted": "",
+		"empty":   "redirect_uris = []\n  contacts = []\n  client_uri = \"\"",
+	} {
+		t.Run(name, func(t *testing.T) {
+			f, srv := newFakeAccount(t)
+			f.clients["existing"] = map[string]any{
+				"client_id": "existing", "client_name": "Existing",
+				"metadata": map[string]any{"owner": "g/team", "visibility": "private"},
+				"scope":    "openid", "grant_types": []any{"authorization_code"}, "response_types": []any{"code"},
+				"token_endpoint_auth_method": "client_secret_basic",
+				"redirect_uris":              nil, "contacts": []any{}, "client_uri": "",
+			}
+			cfg := providerBlock(srv.URL) + `
+import {
+  to = wsoft_oauth2_client.app
+  id = "existing"
+}
+
+resource "wsoft_oauth2_client" "app" {
+  client_name = "Existing"
+  ` + fields + `
+}`
+			resource.UnitTest(t, resource.TestCase{
+				ProtoV6ProviderFactories: testProviders,
+				Steps: []resource.TestStep{{
+					Config: cfg,
+					ConfigPlanChecks: resource.ConfigPlanChecks{
+						PreApply: []plancheck.PlanCheck{plancheck.ExpectResourceAction("wsoft_oauth2_client.app", plancheck.ResourceActionNoop)},
+					},
+				}},
+			})
+		})
 	}
 }
