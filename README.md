@@ -4,7 +4,7 @@ A Terraform provider for managing WSOFT account resources, such as OAuth2/OIDC c
 **English** | [Japanese](./README-ja.md)
 
 ## What's this?
-This is a Terraform provider that lets you manage resources of your WSOFT account as code. For now it handles OAuth2/OIDC client applications (`wsoft_oauth2_client`): you can create, update, delete and import them with Terraform instead of the settings page.
+This is a Terraform provider that lets you manage resources of your WSOFT account as code. It handles OAuth2/OIDC client applications (`wsoft_oauth2_client`), groups (`wsoft_group`) and group members (`wsoft_group_member`): you can create, update, delete and import them with Terraform instead of the settings page.
 
 The provider works with an access token issued in your WSOFT account. The token decides which owner the provider manages: you, or a group you administer. It can only touch applications owned by that owner.
 
@@ -41,7 +41,29 @@ The base URL of the WSOFT account service. It can also be set with the `WSOFT_EN
 **token**
 The access token (`wsoft_pat_...`). It can also be set with the `WSOFT_PAT` environment variable. Creating, updating and deleting applications needs the `wsoft:account:clients:write` scope; `wsoft:account:clients:read` is enough for `terraform plan`.
 
-To manage applications of more than one group, issue a token per group and declare the provider once per token with `alias`.
+With a token for a group, you can also manage the groups under it and their members:
+
+```terraform
+data "wsoft_group" "wsoft" {
+  path = "g/wsoft"
+}
+
+resource "wsoft_group" "yaken" {
+  name        = "yaken"
+  description = "Yaken"
+  parent_id   = data.wsoft_group.wsoft.id
+}
+
+resource "wsoft_group_member" "yaken_rokuosan" {
+  group_id           = wsoft_group.yaken.id
+  wsoft_account_name = "rokuosan"
+  role               = "member"
+}
+```
+
+This needs the `wsoft:group:write` and `wsoft:group:members:write` scopes (`wsoft:group:members:admin` to make someone an admin). The token reaches its own group and the groups under it; new top-level groups are made in the settings page.
+
+To manage more than one top-level group, issue a token per group and declare the provider once per token with `alias`.
 
 Note that changing any setting of an application re-prompts its users for consent, except for changes to `visibility` alone. The `client_secret` is kept in the state only for applications created by this provider; it is unknown for imported ones.
 
