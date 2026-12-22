@@ -141,3 +141,36 @@ func TestGroup_RemovingParentStopsAtPlan(t *testing.T) {
 		},
 	})
 }
+
+// The token group is recorded on every successful access, so after switching
+// to a parent group's token, a group deleted outside Terraform is detected.
+func TestGroup_DeletedAfterTokenSwitch(t *testing.T) {
+	f, srv := newFakeAccount(t)
+	const designID = "44444444-4444-4444-8444-444444444444"
+	f.groups[designID] = &fakeGroup{name: "design", parent: teamID}
+	docs := func(description string) string {
+		return providerBlock(srv.URL) + fmt.Sprintf("resource \"wsoft_group\" \"docs\" {\n  name        = \"docs\"\n  description = %q\n  parent_id   = %q\n}\n", description, designID)
+	}
+	switchTo := func(group string) { f.mu.Lock(); f.group = group; f.mu.Unlock() }
+	resource.UnitTest(t, resource.TestCase{
+		ProtoV6ProviderFactories: testProviders,
+		Steps: []resource.TestStep{
+			{PreConfig: func() { switchTo(designID) }, Config: docs("Docs")},
+			{PreConfig: func() { switchTo(teamID) }, Config: docs("Docs team")},
+			{
+				PreConfig: func() {
+					f.mu.Lock()
+					defer f.mu.Unlock()
+					for id, g := range f.groups {
+						if g.name == "docs" {
+							delete(f.groups, id)
+						}
+					}
+				},
+				Config:             docs("Docs team"),
+				PlanOnly:           true,
+				ExpectNonEmptyPlan: true,
+			},
+		},
+	})
+}

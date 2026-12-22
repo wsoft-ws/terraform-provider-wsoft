@@ -193,6 +193,7 @@ func (r *groupMemberResource) Read(ctx context.Context, req resource.ReadRequest
 		return
 	}
 	resp.Diagnostics.Append(resp.State.Set(ctx, &state)...)
+	resp.Diagnostics.Append(r.api.rememberTokenGroup(ctx, resp.Private)...)
 }
 
 // Update can only change the role (everything else replaces).
@@ -222,6 +223,7 @@ func (r *groupMemberResource) Update(ctx context.Context, req resource.UpdateReq
 		return
 	}
 	resp.Diagnostics.Append(resp.State.Set(ctx, &state)...)
+	resp.Diagnostics.Append(r.api.rememberTokenGroup(ctx, resp.Private)...)
 }
 
 func (r *groupMemberResource) Delete(ctx context.Context, req resource.DeleteRequest, resp *resource.DeleteResponse) {

@@ -283,7 +283,8 @@ func (c *apiClient) groupByPath(ctx context.Context, path string) (*group, error
 
 // The account service answers 404 both for a group that is gone and for one
 // the access token cannot reach. Groups never move, so with the same token
-// group a 404 means gone. Resources record that group in private state.
+// group a 404 means gone. Resources record, in private state, the token group
+// of their last successful access; a 404 never overwrites it.
 const tokenGroupKey = "token_group"
 
 type privateGetter interface {
