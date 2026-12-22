@@ -1,12 +1,15 @@
 # terraform-provider-wsoft
+A Terraform provider for managing WSOFT account resources, such as OAuth2/OIDC client applications
 
-WSOFT アカウントのリソースを Terraform で管理するための provider です。今は OAuth2/OIDC クライアントアプリ（`wsoft_oauth2_client`）を扱えます。
+**English** | [Japanese](./README-ja.md)
 
-## 使い方
+## What's this?
+This is a Terraform provider that lets you manage resources of your WSOFT account as code. For now it handles OAuth2/OIDC client applications (`wsoft_oauth2_client`): you can create, update, delete and import them with Terraform instead of the settings page.
 
-1. WSOFT アカウントの設定画面（開発者向け > アクセストークン）でアクセストークンを作ります。対象（自分か、管理者になっているグループ）とスコープを選び、「新しいトークンを発行してコピー」で `wsoft_pat_...` を取得します。
-   - 作成・更新・削除には `wsoft:account:clients:write` が必要です。`terraform plan` だけなら `wsoft:account:clients:read` で足ります。
-2. 環境変数 `WSOFT_PAT` にトークンを設定し、Terraform を実行します。
+The provider works with an access token issued in your WSOFT account. The token decides which owner the provider manages: you, or a group you administer. It can only touch applications owned by that owner.
+
+## Usage
+First, create an access token in the WSOFT account settings (開発者向け > アクセストークン). Choose the target and the scopes, then copy the token (`wsoft_pat_...`) with 新しいトークンを発行してコピー. Set it to the `WSOFT_PAT` environment variable and run Terraform.
 
 ```terraform
 terraform {
@@ -23,33 +26,29 @@ resource "wsoft_oauth2_client" "app" {
   client_name   = "My App"
   redirect_uris = ["https://example.com/callback"]
 }
+
+output "client_secret" {
+  value     = wsoft_oauth2_client.app.client_secret
+  sensitive = true
+}
 ```
 
-provider が操作できるのは、トークンの対象が所有するアプリだけです。
+The provider settings are as follows:
 
-### 注意
+**endpoint**
+The base URL of the WSOFT account service. It can also be set with the `WSOFT_ENDPOINT` environment variable. The default value is `https://accounts.wsoft.ws`.
 
-- アプリの設定を変えると、そのアプリを使っているユーザーには同意画面がもう一度表示されます（`visibility` だけを変えた場合を除く）。
-- `client_secret` は、この provider で作成したときだけ state に保存されます。import したアプリのシークレットは Terraform からは分かりません。
+**token**
+The access token (`wsoft_pat_...`). It can also be set with the `WSOFT_PAT` environment variable. Creating, updating and deleting applications needs the `wsoft:account:clients:write` scope; `wsoft:account:clients:read` is enough for `terraform plan`.
 
-詳しくは [docs/](docs/) を見てください。
+To manage applications of more than one group, issue a token per group and declare the provider once per token with `alias`.
 
-## 開発
+Note that changing any setting of an application re-prompts its users for consent, except for changes to `visibility` alone. The `client_secret` is kept in the state only for applications created by this provider; it is unknown for imported ones.
 
-```sh
-go build ./...
-go test ./...   # terraform コマンドが PATH にあること
-```
+See [docs/](./docs/) for every attribute.
 
-テストは偽の API サーバーを相手に、実際に `terraform` を動かします。
+## License
+This software is released under the [The MIT License](./LICENSE).
 
-## リリース
-
-[tagpr](https://github.com/Songmu/tagpr) を使っています。`main` に push するたびに、次のバージョンのリリース PR が作られます（または更新されます）。その PR をマージするとタグが打たれ、同じワークフローの中で goreleaser がビルド・署名してリリースを作ります。
-
-- バージョンは、既定ではパッチが上がります。マイナーやメジャーを上げたいときは、リリース PR に `tagpr:minor` / `tagpr:major` のラベルを付けます。
-- 署名のため、リポジトリのシークレットに `GPG_PRIVATE_KEY` と `PASSPHRASE` が必要です。Terraform Registry には、その GPG の公開鍵を登録してください。
-
-## ライセンス
-
-MIT
+Copyright (c) 2026 WSOFT  
+Released under the [MIT license](./LICENSE)
